@@ -1,0 +1,58 @@
+name: Render video
+on: workflow_dispatch
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 20
+      fail-fast: false
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Unpack and prepare
+        run: |
+          unzip -q video.zip -d work
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          cd work
+          ffmpeg -v error -i soundtrack.m4a public/audio/sleeping-mountain.wav
+          npm ci
+          npm rebuild esbuild
+      - name: Render part ${{ matrix.part }}
+        run: |
+          cd work
+          total=3804
+          size=96
+          start=$(( ${{ matrix.part }} * size ))
+          end=$(( start + size - 1 ))
+          if [ $end -ge $total ]; then end=$(( total - 1 )); fi
+          npx remotion render src/index.ts Final part-$(printf %02d ${{ matrix.part }}).mp4 --props=projects/sleeping-mountain/final.json --frames=$start-$end --muted --gl=swangle --concurrency=2 --timeout=180000
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.part }}
+          path: work/part-*.mp4
+
+  join:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - name: Join parts and add sound
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          unzip -q video.zip soundtrack.m4a
+          for f in $(ls parts/part-*.mp4 | sort); do echo "file '$f'" >> list.txt; done
+          ffmpeg -v error -f concat -safe 0 -i list.txt -i soundtrack.m4a -c:v copy -c:a copy -movflags +faststart sleeping-mountain.mp4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: finished-video
+          path: sleeping-mountain.mp4
